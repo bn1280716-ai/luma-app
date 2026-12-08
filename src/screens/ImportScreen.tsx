@@ -2,7 +2,7 @@
 // builds a new playlist in the same order. Songs it can't find are listed so the user can look for them by hand.
 // Opened from the + button on the profile (Library) and from Settings
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeProvider';
 import { useContentInsets } from '../components/FloatingDock';
@@ -99,9 +99,17 @@ export function ImportScreen() {
   // YouTube Music (05/12): the songs are already in ZYX's catalogue, so no matching: copy them in order (up to 1000)
   const importYouTube = async (ref: { kind: 'playlist' | 'album'; id: string }) => {
     const t0 = Date.now();
-    let col: Awaited<ReturnType<ReturnType<typeof ytmusic>['getCollection']>> | null = null;
+    let col: { title: string; songs: any[] } | null = null;
     try {
-      col = await ytmusic().getCollection(ref.kind, ref.id, 1000);
+      if (Platform.OS === 'web') {
+        const res = await fetch(`https://luma-audio-proxy-production.up.railway.app/yt-playlist?id=${encodeURIComponent(ref.id)}`);
+        if (res.ok) {
+          const j = await res.json();
+          if (Array.isArray(j?.tracks)) col = { title: j.title || 'YouTube Music', songs: j.tracks };
+        }
+      } else {
+        col = await ytmusic().getCollection(ref.kind, ref.id, 1000);
+      }
     } catch (e) {
       log('error', `youtube import: ${String(e)}`);
     }

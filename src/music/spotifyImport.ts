@@ -4,11 +4,14 @@
 // anonymous token the embed page carries, then api.spotify.com as a fallback; if Spotify refuses both, the import keeps
 // what it got and says how many were left out.
 // Each Spotify track is then looked up by title + artist in ZYX's own catalogue and the closest version is kept.
+import { Platform } from 'react-native';
 import { log } from '../data/applog';
 import { kvGet, kvSet } from '../data/db';
 import type { Track } from '../data/mock';
 import { toTrack, ytmusic } from './lazy';
 import type { Song } from './ytmusic';
+
+const PROXY_BASE = 'https://luma-audio-proxy-production.up.railway.app';
 
 export type SpotifyKind = 'playlist' | 'album';
 export type SpotifyTrack = { title: string; artists: string[]; duration: number /* seconds, 0 = unknown */ };
@@ -32,18 +35,30 @@ export async function resolveLink(text: string): Promise<{ kind: SpotifyKind; id
   const url = text.match(/https?:\/\/\S+/)?.[0];
   if (!url || !/spotify/i.test(url)) return null;
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': UA } });
-    const page = await res.text();
+    let finalUrl = url;
+    let page = '';
+    if (Platform.OS === 'web') {
+      const res = await fetch(`${PROXY_BASE}/spotify-resolve?url=${encodeURIComponent(url)}`);
+      if (res.ok) {
+        const j = await res.json();
+        finalUrl = j?.url || url;
+        page = j?.body || '';
+      }
+    } else {
+      const res = await fetch(url, { headers: { 'User-Agent': UA } });
+      finalUrl = res.url;
+      page = await res.text();
+    }
     // The page may hold the open.spotify.com address escaped (open.spotify.com\/playlist\/ID, / or %2F): try those forms too
     const unescaped = page.replace(/\\u002f/gi, '/').replace(/\\\//g, '/');
     let decoded = unescaped;
     try {
       decoded = decodeURIComponent(unescaped);
     } catch {}
-    const found = parseRef(res.url) ?? parseRef(page) ?? parseRef(unescaped) ?? parseRef(decoded);
+    const found = parseRef(finalUrl) ?? parseRef(page) ?? parseRef(unescaped) ?? parseRef(decoded);
     log('music', `spotify import: short link → ${found ? `${found.kind} ${found.id}` : 'nothing found'}`);
     // Public page, nothing secret: keep its shape in the log so a new format can be read next time
-    if (!found) log('music', `spotify import: short link ended on ${res.url} · page starts: ${page.slice(0, 200).replace(/\s+/g, ' ')}`);
+    if (!found) log('music', `spotify import: short link ended on ${finalUrl} · page starts: ${page.slice(0, 200).replace(/\s+/g, ' ')}`);
     return found;
   } catch (e) {
     log('error', `spotify import: short link failed: ${String(e)}`);
@@ -93,7 +108,10 @@ function fromEmbed(json: unknown, kind: SpotifyKind, id: string): SpotifyList | 
 }
 
 async function fetchEmbed(kind: SpotifyKind, id: string): Promise<(SpotifyList & { token?: string; seen?: number }) | null> {
-  const res = await fetch(`https://open.spotify.com/embed/${kind}/${id}`, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' } });
+  const res =
+    Platform.OS === 'web'
+      ? await fetch(`${PROXY_BASE}/spotify?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`)
+      : await fetch(`https://open.spotify.com/embed/${kind}/${id}`, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' } });
   if (!res.ok) {
     log('error', `spotify import: embed page ${res.status}`);
     return null;
