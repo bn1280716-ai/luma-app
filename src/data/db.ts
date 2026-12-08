@@ -455,7 +455,17 @@ export function getPlaylistTracks(id: string): (Track & { position: number })[] 
 
 // ---------------- Bộ nhớ đệm dữ liệu mạng ----------------
 // Lưu kết quả tải từ YouTube (bảng xếp hạng, trang chủ...) để lần sau mở app hiện ngay, rồi mới cập nhật ngầm.
+const WEB_KV_PREFIX = 'luma_kv:';
+
 export function cacheGet<T>(key: string): { value: T; at: number } | null {
+  if (!enabled && typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(WEB_KV_PREFIX + key);
+      return raw ? (JSON.parse(raw) as { value: T; at: number }) : null;
+    } catch {
+      return null;
+    }
+  }
   return safe(null, (d) => {
     const r = d.getFirstSync<{ value: string; at: number }>('SELECT value, at FROM kv WHERE key = ?', [key]);
     return r ? { value: JSON.parse(r.value) as T, at: r.at } : null;
@@ -463,10 +473,22 @@ export function cacheGet<T>(key: string): { value: T; at: number } | null {
 }
 
 export function cacheSet(key: string, value: unknown) {
+  if (!enabled && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(WEB_KV_PREFIX + key, JSON.stringify({ value, at: Date.now() }));
+    } catch {}
+    return;
+  }
   safe(undefined, (d) => d.runSync('INSERT OR REPLACE INTO kv (key, value, at) VALUES (?, ?, ?)', [key, JSON.stringify(value), Date.now()]));
 }
 
 export function cacheDel(key: string) {
+  if (!enabled && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(WEB_KV_PREFIX + key);
+    } catch {}
+    return;
+  }
   safe(undefined, (d) => d.runSync('DELETE FROM kv WHERE key = ?', [key]));
 }
 

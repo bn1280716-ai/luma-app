@@ -157,14 +157,7 @@ export function SettingsScreen() {
   const versionText = useVersionText();
   const help = (
     <Group label={t('settings.group.help')} color={GROUP_COLORS.pink}>
-      <Row first title={t('settings.support')} hint={t('settings.supportHint')} onPress={() => push({ type: 'support' })} right={<Chevron />} />
-      <Row title={t('settings.log')} hint={t('settings.logHint')} onPress={() => push({ type: 'log' })} right={<Chevron />} />
-      {/* Crash reports (on by default): crash + black-box log go to the developer automatically */}
-      <Row title={t('settings.crashReports')} hint={t('settings.crashReportsHint')} right={<Toggle value={crashReports} onChange={setCrashReports} />} />
-      {/* Only the admin account sees this (the server also refuses everyone else) */}
-      {isAdmin && <Row title="Admin" hint="Devices, health, logs" onPress={() => push({ type: 'admin' })} right={<Chevron />} />}
-      {/* Tap to share / copy it (handy when reporting a bug) */}
-      <Row title={t('settings.version')} hint={versionText || '…'} onPress={() => versionText && Share.share({ message: `ZYX ${versionText}` }).catch(() => {})} />
+      <Row first title={t('settings.version')} hint={versionText || '1.3.0'} onPress={() => versionText && Share.share({ message: `Luma ${versionText}` }).catch(() => {})} />
     </Group>
   );
 

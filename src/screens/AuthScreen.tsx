@@ -198,7 +198,7 @@ export function AuthScreen({ onDone, preview }: { onDone: () => void; preview?: 
             <View onLayout={(e: LayoutChangeEvent) => setBlock({ top: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })} style={{ alignSelf: 'flex-start', marginTop: 8 }}>
               <Hard radius={18} offset={5} outer={{ transform: [{ rotate: '-3deg' }] }} style={{ backgroundColor: OB.acc, borderRadius: 18, borderWidth: 3, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 4 }}>
                 <Text allowFontScaling={false} style={{ fontFamily: DISPLAY_FONT, fontWeight: 'normal', fontSize: 56 * scale, color: OB.ink, includeFontPadding: false }}>
-                  ZYX
+                  LUMA
                 </Text>
               </Hard>
               <Headline size={84 * scale} style={{ marginTop: 18 }}>
@@ -218,7 +218,7 @@ export function AuthScreen({ onDone, preview }: { onDone: () => void; preview?: 
                 <PopButton label="Continue with Google" onPress={google} icon={<Ionicons name="logo-google" size={20} color={OB.ink} />} disabled={busy} />
               </Animated.View>
               <Animated.View entering={FadeInDown.delay(230).duration(420)}>
-                <PopButton kind="ink" label="Sign in with a ZYX account" onPress={() => (preview ? onDone() : reset('username'))} disabled={busy} />
+                <PopButton kind="ink" label="Sign in with a Luma account" onPress={() => (preview ? onDone() : reset('username'))} disabled={busy} />
               </Animated.View>
               <Animated.View entering={FadeInDown.delay(310).duration(420)}>
                 <Tap kind="button" radius={14} onPress={guest} hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 8 }} accessibilityRole="button">

@@ -152,7 +152,7 @@ export async function resendCode(email: string): Promise<'ok' | 'tooSoon' | Auth
 }
 
 // ---- Đăng nhập Google: mở trang Google trong trình duyệt của app, đăng nhập xong Google gọi ngược về app (zyx://auth-callback)
-export const OAUTH_REDIRECT = 'zyx://auth-callback';
+export const OAUTH_REDIRECT = 'luma://auth-callback';
 
 // 'pickUsername': đăng nhập Google lần đầu, cần chọn username (chooseUsername)
 export async function signInWithGoogle(): Promise<'ok' | 'pickUsername' | 'cancelled' | AuthError> {

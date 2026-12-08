@@ -874,7 +874,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     marginTop: 16,
   },
-  input: { flex: 1, fontSize: 15, fontWeight: '500', paddingVertical: 0 },
+  input: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '500', paddingVertical: 0, position: 'relative', zIndex: 1 },
   tile: { height: 96, borderRadius: TILE_R, borderCurve: 'continuous', padding: 12 },
   tileTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
   tileDeco: {

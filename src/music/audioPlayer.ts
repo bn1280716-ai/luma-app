@@ -1,5 +1,5 @@
 import { createAudioPlayer, createAudioPlaylist, setAudioModeAsync, AudioMetadata, AudioPlayer, AudioPlaylist } from 'expo-audio';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 // ---- Trình phát chính của app: một "danh sách phát" (AudioPlaylist) thay vì một bài đơn lẻ.
 // Lý do: màn hình khoá / Dynamic Island / thông báo Android chỉ có nút Bài trước / Bài sau khi trình phát có bài trước / sau.
@@ -84,8 +84,285 @@ export function setRate(r: number) {
   }
 }
 
+// Web Audio + Official YouTube IFrame Player fallback (implements expo-audio AudioPlaylist API on web)
+function createWebPlaylist(): AudioPlaylist {
+  let items: string[] = [];
+  let idx = 0;
+  let vol = 1;
+  let loopMode: 'none' | 'single' = 'none';
+  let playbackRateVal = 1;
+  const listeners: Record<string, Set<(e: any) => void>> = { playlistStatusUpdate: new Set(), trackChanged: new Set() };
+  const emit = (ev: string, data: any) => listeners[ev]?.forEach((fn) => { try { fn(data); } catch {} });
+
+  const audioEl = typeof document !== 'undefined' ? document.createElement('audio') : null;
+  if (audioEl) {
+    audioEl.preload = 'auto';
+    audioEl.setAttribute('playsinline', 'true');
+    audioEl.setAttribute('webkit-playsinline', 'true');
+    audioEl.style.display = 'none';
+    document.body?.appendChild(audioEl);
+    audioEl.addEventListener('play', () => {
+      try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; } catch {}
+    });
+    audioEl.addEventListener('pause', () => {
+      try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; } catch {}
+    });
+    audioEl.addEventListener('error', () => {
+      const uri = items[idx] || '';
+      const m = uri.match(/\/stream\/([A-Za-z0-9_-]{11})(?:\?|$)/);
+      if (m && activeMode === 'audio') {
+        activeMode = 'yt';
+        startYt(m[1]);
+      }
+    });
+  }
+
+  let ytPlayer: any = null;
+  let ytReady = false;
+  let pendingYtId: string | null = null;
+  let ytPlaying = false;
+  let activeMode: 'audio' | 'yt' = 'audio';
+
+  const ensureYtHost = () => {
+    if (typeof document === 'undefined') return null;
+    let host = document.getElementById('luma-yt-host');
+    if (!host) {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;overflow:hidden;';
+      host = document.createElement('div');
+      host.id = 'luma-yt-host';
+      wrap.appendChild(host);
+      document.body.appendChild(wrap);
+    }
+    return host;
+  };
+
+  const loadYtApi = () => {
+    if (typeof window === 'undefined') return;
+    if ((window as any).YT?.Player) { ytReady = true; return; }
+    if (document.getElementById('luma-yt-api')) return;
+    const prevCb = (window as any).onYouTubeIframeAPIReady;
+    (window as any).onYouTubeIframeAPIReady = () => {
+      ytReady = true;
+      prevCb?.();
+      if (pendingYtId) { const id = pendingYtId; pendingYtId = null; startYt(id); }
+    };
+    const s = document.createElement('script');
+    s.id = 'luma-yt-api';
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  };
+
+  const onEnded = () => {
+    if (loopMode === 'single') { api.seekTo(0); api.play(); return; }
+    if (idx + 1 < items.length) {
+      idx += 1;
+      emit('trackChanged', { currentIndex: idx });
+      loadCurrent(true);
+    }
+  };
+  if (audioEl) audioEl.addEventListener('ended', onEnded);
+
+  const startYt = (videoId: string) => {
+    ensureYtHost();
+    if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
+      ytPlayer.loadVideoById(videoId);
+      ytPlayer.setVolume?.(Math.round(vol * 100));
+      ytPlayer.playVideo?.();
+      return;
+    }
+    if (!ytReady || !(window as any).YT?.Player) {
+      pendingYtId = videoId;
+      loadYtApi();
+      return;
+    }
+    ytPlayer = new (window as any).YT.Player('luma-yt-host', {
+      videoId,
+      width: '200',
+      height: '200',
+      playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, origin: window.location.origin },
+      events: {
+        onReady: (e: any) => {
+          e.target.setVolume?.(Math.round(vol * 100));
+          e.target.playVideo?.();
+        },
+        onStateChange: (e: any) => {
+          const YT = (window as any).YT;
+          ytPlaying = e.data === YT?.PlayerState?.PLAYING;
+          if (e.data === YT?.PlayerState?.ENDED) onEnded();
+        },
+      },
+    });
+  };
+
+  const loadCurrent = (autoPlay: boolean) => {
+    const uri = items[idx];
+    if (!uri) return;
+    if (uri.startsWith('ytiframe://')) {
+      activeMode = 'yt';
+      audioEl?.pause();
+      if (autoPlay) startYt(uri.slice('ytiframe://'.length));
+    } else {
+      activeMode = 'audio';
+      try { ytPlayer?.pauseVideo?.(); } catch {}
+      ytPlaying = false;
+      if (audioEl) {
+        if (audioEl.src !== uri) audioEl.src = uri;
+        audioEl.volume = vol;
+        audioEl.playbackRate = playbackRateVal;
+        if (autoPlay) audioEl.play().catch(() => {});
+      }
+    }
+  };
+
+  const emitStatus = () => {
+    if (!items.length) return;
+    let playing = false, currentTime = 0, duration = 0, isLoaded = false, isBuffering = false;
+    if (activeMode === 'yt') {
+      playing = ytPlaying;
+      currentTime = ytPlayer?.getCurrentTime?.() || 0;
+      duration = ytPlayer?.getDuration?.() || 0;
+      isLoaded = duration > 0 || playing;
+    } else if (audioEl) {
+      playing = !audioEl.paused && !audioEl.ended;
+      currentTime = audioEl.currentTime || 0;
+      duration = isFinite(audioEl.duration) ? audioEl.duration : 0;
+      isLoaded = audioEl.readyState >= 1;
+      isBuffering = audioEl.readyState < 3 && playing;
+    }
+    emit('playlistStatusUpdate', { playing, currentTime, duration, isLoaded, isBuffering, currentIndex: idx, didJustFinish: false });
+  };
+
+  if (audioEl) {
+    for (const ev of ['play', 'playing', 'pause', 'seeking', 'seeked', 'waiting', 'canplay', 'loadedmetadata']) {
+      audioEl.addEventListener(ev, emitStatus);
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    setInterval(emitStatus, 150);
+    // PC keyboard media shortcuts: Space (play/pause), Left/Right (seek ±5s), M (mute)
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (document.activeElement as HTMLElement | null)?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !items.length) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (api.playing) api.pause(); else api.play();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        const step = e.shiftKey ? 15 : 5;
+        const dur = api.duration || 0;
+        api.seekTo(dur > 0 ? Math.min(dur, api.currentTime + step) : api.currentTime + step);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        const step = e.shiftKey ? 15 : 5;
+        api.seekTo(Math.max(0, api.currentTime - step));
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        api.volume = api.volume > 0 ? 0 : 1;
+      }
+    });
+  }
+
+  const api: any = {
+    get currentIndex() { return idx; },
+    get trackCount() { return items.length; },
+    get volume() { return vol; },
+    set volume(v: number) {
+      vol = Math.max(0, Math.min(1, v));
+      if (audioEl) audioEl.volume = vol;
+      try { ytPlayer?.setVolume?.(Math.round(vol * 100)); } catch {}
+    },
+    get loop() { return loopMode; },
+    set loop(m: 'none' | 'single') { loopMode = m; },
+    get playbackRate() { return playbackRateVal; },
+    set playbackRate(r: number) {
+      playbackRateVal = r;
+      if (audioEl) audioEl.playbackRate = r;
+      try { ytPlayer?.setPlaybackRate?.(r); } catch {}
+    },
+    get playing() { return activeMode === 'yt' ? ytPlaying : Boolean(audioEl && !audioEl.paused); },
+    get currentTime() { return activeMode === 'yt' ? (ytPlayer?.getCurrentTime?.() || 0) : (audioEl?.currentTime || 0); },
+    get duration() { return activeMode === 'yt' ? (ytPlayer?.getDuration?.() || 0) : (isFinite(audioEl?.duration ?? 0) ? (audioEl?.duration ?? 0) : 0); },
+    add({ uri }: { uri: string }) { items.push(uri); },
+    remove(i: number) { items.splice(i, 1); if (idx >= items.length) idx = Math.max(0, items.length - 1); },
+    clear() { items = []; idx = 0; audioEl?.pause(); try { ytPlayer?.pauseVideo?.(); } catch {} ytPlaying = false; },
+    skipTo(i: number) { idx = Math.max(0, Math.min(items.length - 1, i)); loadCurrent(true); },
+    next() { if (idx + 1 < items.length) { idx += 1; loadCurrent(true); } },
+    previous() { if (idx > 0) { idx -= 1; loadCurrent(true); } },
+    play() {
+      const uri = items[idx];
+      if (!uri) return;
+      if (uri.startsWith('ytiframe://')) { activeMode = 'yt'; startYt(uri.slice('ytiframe://'.length)); }
+      else { loadCurrent(true); }
+      emitStatus();
+    },
+    pause() {
+      if (activeMode === 'yt') { try { ytPlayer?.pauseVideo?.(); } catch {} ytPlaying = false; }
+      else audioEl?.pause();
+      emitStatus();
+    },
+    async seekTo(sec: number) {
+      if (activeMode === 'yt') { try { ytPlayer?.seekTo?.(sec, true); } catch {} }
+      else if (audioEl) {
+        if (typeof (audioEl as any).fastSeek === 'function' && audioEl.readyState >= 1) {
+          try { audioEl.currentTime = sec; } catch {}
+        } else {
+          audioEl.currentTime = sec;
+        }
+      }
+      emitStatus();
+    },
+    addListener(ev: string, fn: (e: any) => void) {
+      listeners[ev]?.add(fn);
+      return { remove: () => listeners[ev]?.delete(fn) };
+    },
+    setActiveForLockScreen(_on: boolean, meta?: AudioMetadata) {
+      api.updateLockScreenMetadata(meta);
+    },
+    updateLockScreenMetadata(meta?: AudioMetadata) {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      try {
+        const ms = navigator.mediaSession;
+        if (meta && typeof (window as any).MediaMetadata === 'function') {
+          ms.metadata = new (window as any).MediaMetadata({
+            title: meta.title || 'Luma',
+            artist: meta.artist || '',
+            album: meta.albumTitle || '',
+            artwork: meta.artworkUrl ? [{ src: meta.artworkUrl, sizes: '512x512', type: 'image/jpeg' }] : [],
+          });
+        }
+        ms.setActionHandler('play', () => api.play());
+        ms.setActionHandler('pause', () => api.pause());
+        ms.setActionHandler('previoustrack', () => {
+          if (idx > 0) { idx -= 1; emit('trackChanged', { currentIndex: idx }); loadCurrent(true); }
+        });
+        ms.setActionHandler('nexttrack', () => {
+          if (idx + 1 < items.length) { idx += 1; emit('trackChanged', { currentIndex: idx }); loadCurrent(true); }
+        });
+        ms.setActionHandler('seekto', (d: any) => {
+          if (typeof d?.seekTime === 'number') api.seekTo(d.seekTime);
+        });
+      } catch {}
+    },
+  };
+  return api as AudioPlaylist;
+}
+
 export function getPlayer(): AudioPlaylist {
   if (!pl) {
+    if (Platform.OS === 'web') {
+      pl = createWebPlaylist();
+      applyVolume();
+      pl.addListener('trackChanged', ({ currentIndex }) => {
+        const key = keys[currentIndex];
+        if (!key || key === currentKey) return;
+        currentKey = key;
+        trackListener?.(key);
+      });
+      return pl;
+    }
     // shouldPlayInBackground: tắt màn hình / chuyển sang app khác vẫn phát tiếp
     // interruptionMode 'doNotMix': app nhạc chính (dừng app khác đang phát), bắt buộc để hiện điều khiển ở màn hình khoá
     setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => {});
@@ -184,6 +461,24 @@ export function setLoopOne(one: boolean) {
 // Lần đầu bật điều khiển, các bài sau chỉ đổi thông tin. Lỗi (vd. Expo Go không hỗ trợ) thì bỏ qua, nhạc vẫn phát
 export function showNowPlaying(meta: AudioMetadata) {
   const p = getPlayer();
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      const MS = (window as any).MediaMetadata;
+      if (MS) {
+        navigator.mediaSession.metadata = new MS({
+          title: meta.title || 'Luma',
+          artist: meta.artist || '',
+          album: meta.albumTitle || 'Luma Music',
+          artwork: meta.artworkUrl ? [{ src: meta.artworkUrl, sizes: '512x512', type: 'image/jpeg' }] : [],
+        });
+      }
+      navigator.mediaSession.setActionHandler('play', () => p.play());
+      navigator.mediaSession.setActionHandler('pause', () => p.pause());
+      navigator.mediaSession.setActionHandler('nexttrack', () => { try { p.next(); } catch {} });
+      navigator.mediaSession.setActionHandler('previoustrack', () => { try { p.previous(); } catch {} });
+    } catch {}
+    return;
+  }
   try {
     if (!lockScreenOn) {
       p.setActiveForLockScreen(true, meta, { showNextTrack: true, showPreviousTrack: true });

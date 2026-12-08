@@ -454,7 +454,15 @@ function LyricsViewInner({
             const moved = ys.current[i] !== e.nativeEvent.layout.y || hs.current[i] !== e.nativeEvent.layout.height;
             ys.current[i] = e.nativeEvent.layout.y;
             hs.current[i] = e.nativeEvent.layout.height;
-            if (mark && moved && i === curRef.current) bumpMark((n) => n + 1);
+            let wChanged = false;
+            if (Platform.OS === 'web' && mark && e.nativeEvent.layout.width > 0) {
+              const nw = Math.max(40, e.nativeEvent.layout.width);
+              if (ws.current[i] !== nw) {
+                ws.current[i] = nw;
+                wChanged = true;
+              }
+            }
+            if (mark && (moved || wChanged) && i === curRef.current) bumpMark((n) => n + 1);
             // Dòng đang hát vừa được đo (lần đầu, hoặc đo lại vì bố cục vừa xê dịch — ví dụ khung lời vừa có chiều cao thật
             // khi mở player): đặt lại đúng giữa khung ngay. Trước đây chỉ đặt một lần theo số đo cũ nên mở lại player
             // lời nằm sai chỗ và "đứng im" cho tới khi sang câu mới

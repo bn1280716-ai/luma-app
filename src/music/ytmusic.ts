@@ -1,5 +1,37 @@
 import './polyfills';
+import { Platform as RNPlatform } from 'react-native';
 import { Innertube, Platform } from 'youtubei.js';
+
+const IS_WEB = RNPlatform.OS === 'web';
+const PIPED_BASES = [
+  'https://api.piped.private.coffee',
+  'https://api.piped.projectsegfau.lt',
+  'https://pipedapi.kavin.rocks',
+];
+
+async function pipedJson(path: string): Promise<any> {
+  for (const base of PIPED_BASES) {
+    try {
+      const res = await fetch(`${base}${path}`);
+      if (res.ok) return await res.json();
+    } catch {}
+  }
+  throw new Error('Không kết nối được nguồn YouTube Music trên trình duyệt');
+}
+
+function pipedToSong(it: any): Song | null {
+  const url: string = it?.url || '';
+  const m = url.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+  const id = m?.[1] || (typeof it?.videoId === 'string' ? it.videoId : '');
+  if (!id) return null;
+  return {
+    id,
+    title: it.title || 'YouTube Track',
+    artist: (it.uploaderName || it.author || 'YouTube Music').replace(/ - Topic$/i, ''),
+    duration: typeof it.duration === 'number' && it.duration > 0 ? it.duration : undefined,
+    thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+  };
+}
 
 export interface Song {
   id: string;
@@ -90,6 +122,16 @@ export async function warmSessionIfReady(): Promise<'ready' | 'cached' | 'downlo
 }
 
 export async function searchSongs(query: string, log?: Log): Promise<Song[]> {
+  if (IS_WEB) {
+    for (const filter of ['music_songs', 'videos']) {
+      try {
+        const data = await pipedJson(`/search?q=${encodeURIComponent(query)}&filter=${filter}`);
+        const songs = (data?.items ?? []).map(pipedToSong).filter((s: Song | null): s is Song => !!s);
+        if (songs.length) return songs;
+      } catch {}
+    }
+    return [];
+  }
   const yt = await getBrowseSession();
   const t0 = Date.now();
   const res = await yt.music.search(query, { type: 'song' });
@@ -175,6 +217,15 @@ async function whyUnplayable(yt: Innertube, videoId: string): Promise<string> {
 // Lấy link phát. Mọi client đều hỏng thì: ghi lý do YouTube đưa ra, tạo PHIÊN MỚI rồi thử lại một lần
 // (phiên cũ có thể đã bị YouTube từ chối — trước đây phải tắt mở app mới hết)
 export async function getAudio(videoId: string, log?: Log, muxed = false): Promise<AudioInfo> {
+  if (IS_WEB) {
+    log?.('Đang kết nối luồng âm thanh trực tiếp...');
+    return {
+      url: `https://luma-audio-proxy-production.up.railway.app/stream/${encodeURIComponent(videoId)}`,
+      client: 'luma-proxy',
+      mime: 'audio/mp4',
+      host: 'luma-audio-proxy-production.up.railway.app',
+    };
+  }
   try {
     return await getAudioOnce(videoId, log, muxed);
   } catch (e1) {
@@ -276,6 +327,17 @@ export interface Suggestions {
 const SUGGEST_KINDS: SuggestKind[] = ['song', 'video', 'artist', 'album', 'playlist'];
 
 export async function getSuggestions(input: string): Promise<Suggestions> {
+  if (IS_WEB) {
+    const [rawQ, songs] = await Promise.all([
+      pipedJson(`/suggestions?query=${encodeURIComponent(input)}`).catch(() => []),
+      searchSongs(input).catch(() => []),
+    ]);
+    const queries = Array.isArray(rawQ) ? rawQ.slice(0, 6).map(String) : [];
+    const items: SuggestItem[] = songs.slice(0, 4).map((s) => ({
+      kind: 'song', id: s.id, title: s.title, subtitle: s.artist, thumb: s.thumb, song: s,
+    }));
+    return { queries, items };
+  }
   const yt = await getBrowseSession();
   const sections = await yt.music.getSearchSuggestions(input);
   const queries: string[] = [];
@@ -312,6 +374,14 @@ export async function getSuggestions(input: string): Promise<Suggestions> {
 // ---------- Danh sách "Up next" / radio của YouTube Music ----------
 // Dùng để tự phát tiếp các bài liên quan khi hết hàng đợi. Bài đầu tiên thường chính là bài đang phát.
 export async function getUpNext(videoId: string): Promise<Song[]> {
+  if (IS_WEB) {
+    try {
+      const data = await pipedJson(`/streams/${encodeURIComponent(videoId)}`);
+      return (data?.relatedStreams ?? []).map(pipedToSong).filter((s: Song | null): s is Song => !!s).slice(0, 20);
+    } catch {
+      return [];
+    }
+  }
   const yt = await getBrowseSession();
   const panel = await yt.music.getUpNext(videoId, true);
   const out: Song[] = [];
@@ -407,6 +477,23 @@ function toShelves(sections: any[] | undefined): Shelf[] {
 
 // Trang chủ YouTube Music (chưa đăng nhập: nội dung chung theo khu vực)
 export async function getHomeShelves(): Promise<Shelf[]> {
+  if (IS_WEB) {
+    const defs = [
+      { title: 'V-Pop Thịnh Hành', q: 'nhạc trẻ vpop hot official mv' },
+      { title: 'Chill & Lofi', q: 'nhạc chill ballad việt nam' },
+      { title: 'US-UK Hits', q: 'top pop songs official video' },
+    ];
+    const results = await Promise.all(defs.map(async (d) => {
+      const songs = await searchSongs(d.q).catch(() => []);
+      return {
+        title: d.title,
+        cards: songs.slice(0, 10).map((s): Card => ({
+          kind: 'song', id: s.id, title: s.title, subtitle: s.artist, thumb: s.thumb, song: s,
+        })),
+      };
+    }));
+    return results.filter((r) => r.cards.length > 0);
+  }
   const yt = await getBrowseSession();
   const feed = await yt.music.getHomeFeed();
   return toShelves(feed.sections as any[]);
@@ -421,6 +508,15 @@ export async function getExploreShelves(): Promise<Shelf[]> {
 
 // Bảng xếp hạng theo quốc gia (mặc định Việt Nam). Trả về các kệ trên trang Charts của YouTube Music.
 export async function getChartShelves(country = 'VN'): Promise<Shelf[]> {
+  if (IS_WEB) {
+    const songs = await searchSongs(country === 'VN' ? 'top nhạc việt nam thịnh hành official mv' : 'top global music hits official video').catch(() => []);
+    return songs.length ? [{
+      title: 'Thịnh hành',
+      cards: songs.slice(0, 15).map((s): Card => ({
+        kind: 'song', id: s.id, title: s.title, subtitle: s.artist, thumb: s.thumb, song: s,
+      })),
+    }] : [];
+  }
   const yt = await getBrowseSession();
   const res: any = await yt.actions.execute('/browse', {
     browseId: 'FEmusic_charts',
@@ -755,6 +851,12 @@ async function searchYouTube(yt: Innertube, query: string, out: SearchResults) {
 }
 
 export async function searchMusic(query: string, kind: SearchKind): Promise<SearchResults> {
+  if (IS_WEB) {
+    const songs = await searchSongs(query);
+    if (!songs.length) throw Object.assign(new Error('No results'), { noResults: true });
+    const top: Card = { kind: 'song', id: songs[0].id, title: songs[0].title, subtitle: songs[0].artist, thumb: songs[0].thumb, song: songs[0] };
+    return { top, songs, videos: [], albums: [], artists: [] };
+  }
   const out: SearchResults = { songs: [], videos: [], albums: [], artists: [] };
   const yt = await getBrowseSession();
   if (kind === 'youtube') {
@@ -822,6 +924,7 @@ export interface YTLyrics {
 }
 
 export async function getYTLyrics(videoId: string): Promise<YTLyrics | null> {
+  if (IS_WEB) return null;
   const yt = await getBrowseSession();
   const next: any = await yt.actions.execute('/next', { videoId, client: 'YTMUSIC' });
   const m = JSON.stringify(next?.data ?? {}).match(/"browseId":"(MPLYt[^"]+)"/);

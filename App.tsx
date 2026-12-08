@@ -636,7 +636,7 @@ function Boot({ children }: { children: React.ReactNode }) {
   if (!ready) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.background.color, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: theme.colors.text, fontSize: 44, fontWeight: '900', letterSpacing: 6 }}>ZYX</Text>
+        <Text style={{ color: theme.colors.text, fontSize: 44, fontWeight: '900', letterSpacing: 6 }}>LUMA</Text>
         <ActivityIndicator color={theme.colors.textSecondary} style={{ marginTop: 18 }} />
       </View>
     );

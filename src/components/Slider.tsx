@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -34,6 +34,9 @@ export function Slider({
   track?: string;
   vertical?: boolean;
 }) {
+  if (Platform.OS === 'web') {
+    return <WebSlider value={value} onChange={onChange} onCommit={onCommit} thickness={thickness} fill={fill} track={track} vertical={vertical} />;
+  }
   const len = useSharedValue(1);
   const v = useSharedValue(Math.max(0, Math.min(1, value)));
   const dragging = useSharedValue(0); // 0 idle, 1 held
@@ -164,5 +167,95 @@ export function Slider({
         </View>
       )}
     </GestureDetector>
+  );
+}
+
+// Native Pointer Events slider for web / iPhone Safari PWA: touchAction: 'none' prevents Safari scroll hijack
+function WebSlider({
+  value,
+  onChange,
+  onCommit,
+  thickness,
+  fill,
+  track,
+  vertical,
+}: {
+  value: number;
+  onChange?: (v: number) => void;
+  onCommit?: (v: number) => void;
+  thickness: number;
+  fill: string;
+  track: string;
+  vertical: boolean;
+}) {
+  const [dragVal, setDragVal] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const lastVal = useRef(value);
+  const holdUntil = useRef(0);
+
+  const calc = (el: HTMLElement, clientX: number, clientY: number) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return lastVal.current;
+    const p = vertical ? 1 - (clientY - r.top) / r.height : (clientX - r.left) / r.width;
+    return Math.max(0, Math.min(1, p));
+  };
+
+  const pct = Math.max(0, Math.min(1, dragVal !== null ? dragVal : Date.now() < holdUntil.current ? lastVal.current : value));
+  const bar = { borderRadius: thickness / 2, backgroundColor: track, overflow: 'hidden' as const };
+  const activeThickness = dragVal !== null ? Math.round(thickness * 1.45) : thickness;
+
+  const handlers: any = {
+    onPointerDown: (e: any) => {
+      e.stopPropagation?.();
+      const el = e.currentTarget as HTMLElement;
+      try { el.setPointerCapture?.(e.pointerId); } catch {}
+      draggingRef.current = true;
+      const p = calc(el, e.clientX, e.clientY);
+      lastVal.current = p;
+      setDragVal(p);
+      onChange?.(p);
+    },
+    onPointerMove: (e: any) => {
+      if (!draggingRef.current) return;
+      e.stopPropagation?.();
+      const p = calc(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+      lastVal.current = p;
+      setDragVal(p);
+      onChange?.(p);
+    },
+    onPointerUp: (e: any) => {
+      if (!draggingRef.current) return;
+      e.stopPropagation?.();
+      draggingRef.current = false;
+      const p = calc(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+      lastVal.current = p;
+      holdUntil.current = Date.now() + HOLD_MS;
+      setDragVal(null);
+      onChange?.(p);
+      onCommit?.(p);
+    },
+    onPointerCancel: () => {
+      draggingRef.current = false;
+      setDragVal(null);
+    },
+  };
+
+  const webBox: any = { touchAction: 'none', userSelect: 'none', cursor: 'pointer' };
+
+  if (vertical) {
+    return (
+      <View {...handlers} style={[{ width: 36, flex: 1, alignItems: 'center' }, webBox]}>
+        <View pointerEvents="none" style={[{ flex: 1, width: activeThickness, justifyContent: 'flex-end' }, bar]}>
+          <View style={{ width: '100%', height: `${(pct * 100).toFixed(2)}%` as any, backgroundColor: fill }} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View {...handlers} style={[{ height: 36, justifyContent: 'center' }, webBox]}>
+      <View pointerEvents="none" style={[{ height: activeThickness, width: '100%' }, bar]}>
+        <View style={{ height: '100%', width: `${(pct * 100).toFixed(2)}%` as any, backgroundColor: fill }} />
+      </View>
+    </View>
   );
 }

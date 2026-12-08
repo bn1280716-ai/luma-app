@@ -4,7 +4,7 @@ import type { Song } from './ytmusic';
 
 // youtubei.js và expo-audio chỉ nạp khi thật sự dùng, và không bao giờ nạp trên web
 // (trên web thư viện youtubei.js làm app sập vì lỗi import vòng).
-export const musicSupported = Platform.OS !== 'web';
+export const musicSupported = true;
 export const ytmusic = () => require('./ytmusic') as typeof import('./ytmusic');
 export const audio = () => require('./audioPlayer') as typeof import('./audioPlayer');
 
