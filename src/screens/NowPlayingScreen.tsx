@@ -614,7 +614,7 @@ function ClassicNowPlaying({ onClose }: { onClose: () => void }) {
   // Trong lúc phóng to / thu nhỏ player thì tạm dừng xoay (màn player đang được chụp thành ảnh, có gì chuyển động là phải chụp lại mỗi khung hình)
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (swipe.moving || !swipe.active) return;
+    if (Platform.OS === 'web' || swipe.moving || !swipe.active) return;
     let alive = true;
     let anim: Animated.CompositeAnimation | null = null;
     // Xoay tiếp từ chỗ đang dừng tới hết vòng, rồi mới lặp vòng mới (không bị giật ngược về góc cũ)
@@ -641,6 +641,15 @@ function ClassicNowPlaying({ onClose }: { onClose: () => void }) {
   const Background = POP ? (
     // Pop: one flat colour — a pastel of the cover (dark grey for colourless covers). No blur, nothing moving
     <View style={[StyleSheet.absoluteFill, { backgroundColor: popTint?.pop.bg ?? theme.colors.bg }]} />
+  ) : Platform.OS === 'web' ? (
+    // Web / iOS Safari: avoid two 1.9x-viewport rotating blurRadius=70 layers (causes iOS WebKit GPU OOM tab crash)
+    <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', backgroundColor: track.color || '#141824' }]}>
+      <LinearGradient colors={[track.color || '#1c2436', '#0a0e17']} style={StyleSheet.absoluteFill} />
+      {smallThumb && (
+        <Animated.Image source={{ uri: smallThumb }} blurRadius={16} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} />
+      )}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.38)' }]} />
+    </View>
   ) : (
     <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', backgroundColor: track.color || '#222' }]}>
       {smallThumb && (
@@ -936,7 +945,7 @@ function ClassicNowPlaying({ onClose }: { onClose: () => void }) {
               <RAnimated.View style={[StyleSheet.absoluteFill, blurArtStyle]}>
                 <MaskedView style={StyleSheet.absoluteFill} maskElement={artMask}>
                   <RAnimated.View style={[StyleSheet.absoluteFill, artZoomStyle]}>
-                    <SmartImage url={track.thumb} size={300} blurRadius={40} style={StyleSheet.absoluteFill} />
+                    <SmartImage url={track.thumb} size={300} blurRadius={Platform.OS === 'web' ? 14 : 40} style={StyleSheet.absoluteFill} />
                   </RAnimated.View>
                 </MaskedView>
               </RAnimated.View>

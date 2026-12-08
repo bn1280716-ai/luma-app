@@ -165,9 +165,85 @@ const safe = <T>(fallback: T, fn: (d: DB) => T): T => {
   }
 };
 
+// ---------------- Web localStorage fallback (when SQLite is unavailable on web) ----------------
+interface WebPlaylistRow {
+  id: string;
+  title: string;
+  isPublic: boolean;
+  createdAt: number;
+  updatedAt: number;
+  cover?: string;
+  description?: string;
+  trackIds: string[];
+}
+interface WebPlayRow {
+  trackId: string;
+  playedAt: number;
+  ctx: PlayContext;
+}
+interface WebStore {
+  tracks: Record<string, Track>;
+  playlists: WebPlaylistRow[];
+  liked: { id: string; at: number }[];
+  history: WebPlayRow[];
+  saved: SavedItem[];
+  downloads: Record<string, { file: string; at: number }>;
+}
+const WEB_STORE_KEY = 'luma_web_db_v1';
+let webMem: WebStore | null = null;
+function webRead(): WebStore {
+  if (webMem) return webMem;
+  const empty: WebStore = { tracks: {}, playlists: [], liked: [], history: [], saved: [], downloads: {} };
+  if (typeof localStorage === 'undefined') return (webMem = empty);
+  try {
+    const raw = localStorage.getItem(WEB_STORE_KEY);
+    if (!raw) return (webMem = empty);
+    const parsed = JSON.parse(raw) as Partial<WebStore>;
+    webMem = {
+      tracks: parsed.tracks ?? {},
+      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+      liked: Array.isArray(parsed.liked) ? parsed.liked : [],
+      history: Array.isArray(parsed.history) ? parsed.history : [],
+      saved: Array.isArray(parsed.saved) ? parsed.saved : [],
+      downloads: parsed.downloads ?? {},
+    };
+    return webMem;
+  } catch {
+    return (webMem = empty);
+  }
+}
+function webWrite(st: WebStore) {
+  webMem = st;
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(WEB_STORE_KEY, JSON.stringify(st));
+  } catch {}
+}
+function webSaveTrack(st: WebStore, t: Track) {
+  const prev = st.tracks[t.id];
+  st.tracks[t.id] = {
+    id: t.id,
+    title: t.title || prev?.title || 'Unknown',
+    artist: t.artist || prev?.artist || '',
+    album: t.album ?? prev?.album,
+    duration: t.duration && t.duration > 0 ? t.duration : prev?.duration ?? 0,
+    thumb: t.thumb ?? prev?.thumb,
+    color: t.color || prev?.color || '#2A2A2A',
+  };
+}
+
 // ---------------- Lịch sử nghe ----------------
 export function recordPlay(t: Track, ctx: PlayContext) {
   if (t.id === 'none') return;
+  if (!enabled) {
+    const st = webRead();
+    webSaveTrack(st, t);
+    st.history.unshift({ trackId: t.id, playedAt: Date.now(), ctx });
+    if (st.history.length > 200) st.history.length = 200;
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) => {
     d.withTransactionSync(() => {
       saveTrack(d, t);
@@ -183,6 +259,25 @@ export function recordPlay(t: Track, ctx: PlayContext) {
 // Những thứ vừa nghe, mỗi playlist/album/mix chỉ hiện một lần (lần nghe gần nhất).
 // Bài nghe lẻ (từ Search) thì hiện chính bài đó.
 export function getRecent(limit = 12): RecentItem[] {
+  if (!enabled) {
+    const st = webRead();
+    const seen = new Set<string>();
+    const out: RecentItem[] = [];
+    for (const h of st.history) {
+      const key = h.ctx.kind === 'search' ? `track:${h.trackId}` : `${h.ctx.kind}:${h.ctx.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tr = st.tracks[h.trackId];
+      if (!tr) continue;
+      out.push(
+        h.ctx.kind === 'search'
+          ? { kind: 'search', id: tr.id, title: tr.title, thumb: tr.thumb, playedAt: h.playedAt, track: tr }
+          : { kind: h.ctx.kind, id: h.ctx.id, title: h.ctx.title, thumb: h.ctx.thumb, playedAt: h.playedAt }
+      );
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
   return safe([], (d) => {
     const rows = d.getAllSync<{
       ctx_kind: ContextKind; ctx_id: string; ctx_title: string; ctx_thumb: string | null; played_at: number;
@@ -276,15 +371,28 @@ export function setLastPlaySecs(trackId: string, secs: number) {
 }
 
 export function historyCount(): number {
+  if (!enabled) return webRead().history.length;
   return safe(0, (d) => d.getFirstSync<{ n: number }>('SELECT COUNT(*) AS n FROM play_history')?.n ?? 0);
 }
 
 // ---------------- Bài đã thích ----------------
 export function getLikedIds(): Set<string> {
+  if (!enabled) return new Set(webRead().liked.map((x) => x.id));
   return safe(new Set<string>(), (d) => new Set(d.getAllSync<{ track_id: string }>('SELECT track_id FROM liked').map((r) => r.track_id)));
 }
 
 export function setLiked(t: Track, on: boolean) {
+  if (!enabled) {
+    const st = webRead();
+    st.liked = st.liked.filter((x) => x.id !== t.id);
+    if (on) {
+      webSaveTrack(st, t);
+      st.liked.unshift({ id: t.id, at: Date.now() });
+    }
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) => {
     if (on) {
       saveTrack(d, t);
@@ -295,6 +403,13 @@ export function setLiked(t: Track, on: boolean) {
 }
 
 export function getLikedTracks(): Track[] {
+  if (!enabled) {
+    const st = webRead();
+    return [...st.liked]
+      .sort((a, b) => b.at - a.at)
+      .map((x) => st.tracks[x.id])
+      .filter((t): t is Track => !!t);
+  }
   return safe([], (d) =>
     d
       .getAllSync<TrackRow>('SELECT t.* FROM liked l JOIN tracks t ON t.id = l.track_id ORDER BY l.liked_at DESC')
@@ -305,6 +420,14 @@ export function getLikedTracks(): Track[] {
 // Liked Songs keeps its order in liked_at (newest first). After the user drags songs around, rewrite liked_at so the
 // new order holds; it stays below the current newest time, so a song liked later still lands at the top.
 export function reorderLiked(trackIds: string[]) {
+  if (!enabled) {
+    const st = webRead();
+    const top = Math.max(Date.now(), ...st.liked.map((x) => x.at));
+    st.liked = trackIds.map((id, i) => ({ id, at: top - i }));
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) =>
     d.withTransactionSync(() => {
       const top = d.getFirstSync<{ m: number | null }>('SELECT MAX(liked_at) AS m FROM liked')?.m ?? Date.now();
@@ -318,6 +441,24 @@ export function reorderLiked(trackIds: string[]) {
 const newId = () => `pl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export function getPlaylists(): LocalPlaylist[] {
+  if (!enabled) {
+    const st = webRead();
+    return [...st.playlists]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((p) => {
+        const firstThumb = p.trackIds.length ? st.tracks[p.trackIds[0]]?.thumb : undefined;
+        return {
+          id: p.id,
+          title: p.title,
+          isPublic: p.isPublic,
+          count: p.trackIds.length,
+          thumb: p.cover ?? firstThumb,
+          updatedAt: p.updatedAt,
+          cover: p.cover,
+          description: p.description,
+        };
+      });
+  }
   return safe([], (d) =>
     d
       .getAllSync<{ id: string; title: string; is_public: number; updated_at: number; count: number; thumb: string | null; cover: string | null; description: string | null }>(
@@ -342,33 +483,91 @@ export function getPlaylist(id: string): LocalPlaylist | null {
 export function createPlaylist(title: string): string {
   const id = newId();
   const now = Date.now();
+  if (!enabled) {
+    const st = webRead();
+    st.playlists.unshift({ id, title: title.trim() || 'Playlist mới', isPublic: true, createdAt: now, updatedAt: now, trackIds: [] });
+    webWrite(st);
+    changed();
+    return id;
+  }
   safe(undefined, (d) => d.runSync('INSERT INTO playlists (id, title, is_public, created_at, updated_at) VALUES (?, ?, 1, ?, ?)', [id, title.trim() || 'Playlist mới', now, now]));
   changed();
   return id;
 }
 
 export function renamePlaylist(id: string, title: string) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      p.title = title.trim() || 'Playlist mới';
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) => d.runSync('UPDATE playlists SET title = ?, updated_at = ? WHERE id = ?', [title.trim() || 'Playlist mới', Date.now(), id]));
   changed();
 }
 
 // Ảnh bìa tự chọn (đường dẫn file trong máy; null = bỏ, quay lại dùng ảnh bài đầu tiên)
 export function setPlaylistCover(id: string, uri: string | null) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      p.cover = uri ?? undefined;
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) => d.runSync('UPDATE playlists SET cover = ?, updated_at = ? WHERE id = ?', [uri, Date.now(), id]));
   changed();
 }
 
 export function setPlaylistDescription(id: string, text: string) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      p.description = text.trim() || undefined;
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) => d.runSync('UPDATE playlists SET description = ?, updated_at = ? WHERE id = ?', [text.trim() || null, Date.now(), id]));
   changed();
 }
 
 export function setPlaylistPublic(id: string, isPublic: boolean) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      p.isPublic = isPublic;
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) => d.runSync('UPDATE playlists SET is_public = ?, updated_at = ? WHERE id = ?', [isPublic ? 1 : 0, Date.now(), id]));
   changed();
 }
 
 export function deletePlaylist(id: string) {
+  if (!enabled) {
+    const st = webRead();
+    st.playlists = st.playlists.filter((x) => x.id !== id);
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) =>
     d.withTransactionSync(() => {
       d.runSync('DELETE FROM playlist_tracks WHERE playlist_id = ?', [id]);
@@ -379,6 +578,18 @@ export function deletePlaylist(id: string) {
 }
 
 export function addToPlaylist(id: string, t: Track) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      webSaveTrack(st, t);
+      p.trackIds.push(t.id);
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) =>
     d.withTransactionSync(() => {
       saveTrack(d, t);
@@ -392,15 +603,28 @@ export function addToPlaylist(id: string, t: Track) {
 
 // Playlist này đã có bài này chưa (để hiện dấu tích trong bảng "Thêm vào playlist")
 export function playlistHas(id: string, trackId: string): boolean {
+  if (!enabled) return !!webRead().playlists.find((x) => x.id === id)?.trackIds.includes(trackId);
   return safe(false, (d) => !!d.getFirstSync('SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1', [id, trackId]));
 }
 
 // ---------------- Bài đã tải về máy ----------------
 export function getDownloads(): Map<string, string> {
+  if (!enabled) {
+    const st = webRead();
+    return new Map(Object.entries(st.downloads).map(([id, v]) => [id, v.file]));
+  }
   return safe(new Map(), (d) => new Map(d.getAllSync<{ track_id: string; file: string }>('SELECT track_id, file FROM downloads').map((r) => [r.track_id, r.file])));
 }
 // Bài đã tải về máy (mới tải trước) — cho mục "Nhạc đã tải" lúc offline
 export function getDownloadedTracks(limit = 200): Track[] {
+  if (!enabled) {
+    const st = webRead();
+    return Object.entries(st.downloads)
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, limit)
+      .map(([id]) => st.tracks[id])
+      .filter((t): t is Track => !!t);
+  }
   return safe([], (d) =>
     d
       .getAllSync<TrackRow>('SELECT t.* FROM downloads x JOIN tracks t ON t.id = x.track_id ORDER BY x.downloaded_at DESC LIMIT ?', [limit])
@@ -408,6 +632,16 @@ export function getDownloadedTracks(limit = 200): Track[] {
   );
 }
 export function setDownload(t: Track, file: string | null) {
+  if (!enabled) {
+    const st = webRead();
+    if (file) {
+      webSaveTrack(st, t);
+      st.downloads[t.id] = { file, at: Date.now() };
+    } else delete st.downloads[t.id];
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) => {
     if (file) {
       saveTrack(d, t);
@@ -420,6 +654,17 @@ export function setDownload(t: Track, file: string | null) {
 // Drag-to-reorder in a user playlist: `order` is the old positions in their new order. Positions are rewritten
 // 0..n-1; rows are first moved out of the way (+1e6) because (playlist_id, position) is the primary key.
 export function reorderPlaylist(id: string, order: number[]) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p) {
+      p.trackIds = order.map((oldPos) => p.trackIds[oldPos]).filter((x): x is string => !!x);
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) =>
     d.withTransactionSync(() => {
       d.runSync('UPDATE playlist_tracks SET position = position + 1000000 WHERE playlist_id = ?', [id]);
@@ -433,6 +678,17 @@ export function reorderPlaylist(id: string, order: number[]) {
 }
 
 export function removeFromPlaylist(id: string, position: number) {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (p && position >= 0 && position < p.trackIds.length) {
+      p.trackIds.splice(position, 1);
+      p.updatedAt = Date.now();
+      webWrite(st);
+    }
+    changed();
+    return;
+  }
   safe(undefined, (d) =>
     d.withTransactionSync(() => {
       d.runSync('DELETE FROM playlist_tracks WHERE playlist_id = ? AND position = ?', [id, position]);
@@ -443,6 +699,14 @@ export function removeFromPlaylist(id: string, position: number) {
 }
 
 export function getPlaylistTracks(id: string): (Track & { position: number })[] {
+  if (!enabled) {
+    const st = webRead();
+    const p = st.playlists.find((x) => x.id === id);
+    if (!p) return [];
+    return p.trackIds
+      .map((tid, idx) => (st.tracks[tid] ? { ...st.tracks[tid], position: idx } : null))
+      .filter((x): x is Track & { position: number } => !!x);
+  }
   return safe([], (d) =>
     d
       .getAllSync<TrackRow & { position: number }>(
@@ -515,6 +779,7 @@ export interface SavedItem {
 }
 
 export function getSaved(): SavedItem[] {
+  if (!enabled) return [...webRead().saved].sort((a, b) => b.savedAt - a.savedAt);
   return safe([], (d) =>
     d
       .getAllSync<{ kind: SavedKind; id: string; title: string; subtitle: string; thumb: string | null; saved_at: number }>(
@@ -525,10 +790,19 @@ export function getSaved(): SavedItem[] {
 }
 
 export function isSaved(kind: SavedKind, id: string): boolean {
+  if (!enabled) return webRead().saved.some((x) => x.kind === kind && x.id === id);
   return safe(false, (d) => !!d.getFirstSync('SELECT 1 FROM saved WHERE kind = ? AND id = ?', [kind, id]));
 }
 
 export function setSaved(item: Omit<SavedItem, 'savedAt'>, on: boolean) {
+  if (!enabled) {
+    const st = webRead();
+    st.saved = st.saved.filter((x) => !(x.kind === item.kind && x.id === item.id));
+    if (on) st.saved.unshift({ ...item, savedAt: Date.now() });
+    webWrite(st);
+    changed();
+    return;
+  }
   safe(undefined, (d) => {
     if (on) {
       d.runSync(

@@ -108,6 +108,59 @@ export function ThemeTransition({ children }: { children: React.ReactNode }) {
         return;
       }
       pendingFollow.current = followSystem;
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const ox = origin?.x ?? width / 2;
+        const oy = origin?.y ?? height / 2;
+        const maxR = Math.hypot(Math.max(ox, width - ox), Math.max(oy, height - oy));
+        const doc = document as any;
+        if (typeof doc.startViewTransition === 'function') {
+          if (!document.getElementById('luma-vt-style')) {
+            const st = document.createElement('style');
+            st.id = 'luma-vt-style';
+            st.textContent = '::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal;}::view-transition-new(root){z-index:2;}::view-transition-old(root){z-index:1;}';
+            document.head.appendChild(st);
+          }
+          try {
+            const vt = doc.startViewTransition(() => setPreset(id, followSystem));
+            vt.ready.then(() => {
+              document.documentElement.animate(
+                { clipPath: [`circle(0px at ${ox}px ${oy}px)`, `circle(${Math.ceil(maxR)}px at ${ox}px ${oy}px)`] },
+                { duration: 540, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' }
+              );
+            }).catch(() => {});
+            return;
+          } catch {}
+        }
+        // Fallback ripple wave for browsers without View Transitions API (e.g. older iOS Safari)
+        try {
+          const el = document.createElement('div');
+          const d = Math.ceil(maxR * 2);
+          Object.assign(el.style, {
+            position: 'fixed',
+            left: `${ox - d / 2}px`,
+            top: `${oy - d / 2}px`,
+            width: `${d}px`,
+            height: `${d}px`,
+            borderRadius: '50%',
+            pointerEvents: 'none',
+            zIndex: '99999',
+            background: `radial-gradient(circle, ${t.colors.accent}55 0%, ${t.colors.bg}dd 62%, transparent 100%)`,
+            transform: 'scale(0.02)',
+            opacity: '0.95',
+          });
+          document.body.appendChild(el);
+          setPreset(id, followSystem);
+          el.animate(
+            [
+              { transform: 'scale(0.02)', opacity: 0.92 },
+              { transform: 'scale(1)', opacity: 0 },
+            ],
+            { duration: 520, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+          ).onfinish = () => el.remove();
+          return;
+        } catch {}
+        return setPreset(id, followSystem);
+      }
       // Nền video: ảnh chụp thường ra đen ở phần video, nên đổi thẳng (nền vẫn là video nên không thấy giật)
       const canShot = Platform.OS !== 'web' && !(t.background.type === 'video' && t.background.uri);
       if (!canShot) return setPreset(id, followSystem);

@@ -852,10 +852,26 @@ async function searchYouTube(yt: Innertube, query: string, out: SearchResults) {
 
 export async function searchMusic(query: string, kind: SearchKind): Promise<SearchResults> {
   if (IS_WEB) {
+    const vidId = youtubeId(query);
+    if (vidId) {
+      let title = 'YouTube Track';
+      let artist = 'YouTube';
+      try {
+        const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vidId}`)}&format=json`);
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.title) title = j.title;
+          if (j?.author_name) artist = j.author_name;
+        }
+      } catch {}
+      const song: Song = { id: vidId, title, artist, thumb: `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg` };
+      const top: Card = { kind: 'song', id: song.id, title: song.title, subtitle: song.artist, thumb: song.thumb, song };
+      return { top, songs: [song], videos: [song], albums: [], artists: [] };
+    }
     const songs = await searchSongs(query);
     if (!songs.length) throw Object.assign(new Error('No results'), { noResults: true });
     const top: Card = { kind: 'song', id: songs[0].id, title: songs[0].title, subtitle: songs[0].artist, thumb: songs[0].thumb, song: songs[0] };
-    return { top, songs, videos: [], albums: [], artists: [] };
+    return { top, songs: kind === 'youtube' ? [] : songs, videos: kind === 'youtube' ? songs : [], albums: [], artists: [] };
   }
   const out: SearchResults = { songs: [], videos: [], albums: [], artists: [] };
   const yt = await getBrowseSession();

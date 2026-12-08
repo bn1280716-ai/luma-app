@@ -57,7 +57,35 @@ export function localUri(id: string): string | null {
 }
 
 export async function download(t: Track): Promise<boolean> {
-  if (Platform.OS === 'web' || busy.has(t.id) || known().has(t.id)) return known().has(t.id);
+  if (Platform.OS === 'web') {
+    if (busy.has(t.id)) return known().has(t.id);
+    busy.add(t.id);
+    progress.set(t.id, 0.2);
+    emit();
+    try {
+      const info = await ytmusic().getAudio(t.id);
+      const safeName = `${t.title || t.id}${t.artist ? ` - ${t.artist}` : ''}`.replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.mp4';
+      const a = document.createElement('a');
+      a.href = info.url;
+      a.download = safeName;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      known().set(t.id, safeName);
+      setDownload(t, safeName);
+      return true;
+    } catch (e) {
+      log('music', `tải bài trên web lỗi (${t.title}): ${String((e as Error)?.message ?? e)}`);
+      return false;
+    } finally {
+      busy.delete(t.id);
+      progress.delete(t.id);
+      emit();
+    }
+  }
+  if (busy.has(t.id) || known().has(t.id)) return known().has(t.id);
   busy.add(t.id);
   emit();
   try {

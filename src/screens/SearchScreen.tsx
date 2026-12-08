@@ -167,6 +167,7 @@ export function SearchScreen() {
   const [usersFor, setUsersFor] = useState<string | null>(null);
   const [usersFailed, setUsersFailed] = useState(false);
   const [focused, setFocused] = useState(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAnim = useRef(false);
   const dbv = useDbVersion();
   const history = useMemo(() => kvGet<string[]>(HISTORY) ?? [], [dbv]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -383,8 +384,17 @@ export function SearchScreen() {
             value={query}
             onChangeText={onChangeText}
             onSubmitEditing={() => (userMode ? runUsers(query) : runSearch(query))}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            onFocus={() => {
+              if (blurTimer.current) { clearTimeout(blurTimer.current); blurTimer.current = null; }
+              setFocused(true);
+            }}
+            onBlur={() => {
+              if (Platform.OS === 'web') {
+                blurTimer.current = setTimeout(() => setFocused(false), 180);
+              } else {
+                setFocused(false);
+              }
+            }}
             returnKeyType="search"
             autoCorrect={false}
             autoCapitalize="none"
@@ -558,8 +568,9 @@ export function SearchScreen() {
   );
 
   // Lịch sử tìm kiếm (bấm vào ô tìm kiếm còn trống)
+  const webPreventBlur: any = Platform.OS === 'web' ? { onMouseDown: (e: any) => e.preventDefault() } : {};
   const historyList = (
-    <View style={{ marginTop: 22 }}>
+    <View {...webPreventBlur} style={{ marginTop: 22 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
         <Text style={{ flex: 1, color: text, fontSize: 18, fontWeight: '700' }}>{tr('search.recent')}</Text>
         <Tap kind="button" radius={12} onPress={() => kvSet(HISTORY, [])} hitSlop={8}>
