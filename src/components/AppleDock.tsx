@@ -10,7 +10,7 @@ import { GestureDetector, usePanGesture, useSimultaneousGestures, useTapGesture 
 import { scheduleOnRN } from 'react-native-worklets';
 import { hapticSnap, hapticTick } from './haptics';
 import { beginMotionAny, endMotion } from './JankMonitor';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { interpolate, SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeProvider';
@@ -336,14 +336,36 @@ export function AppleDock({ active, onChange, onOpenPlayer, hidden }: { active: 
 
         {/* thanh tab: lớp kính nền đổi bề rộng (nhận cử chỉ), nội dung nằm trên, cố định chỗ */}
         <Animated.View pointerEvents="box-none" style={[styles.abs, { left: M, bottom: 0, width: fullW, height: H }, barsOut]}>
-          <GestureDetector gesture={gesture}>
+          {Platform.OS === 'web' ? (
             <Animated.View testID="dock-bar" style={[styles.abs, { left: 0, top: 0, height: H, borderRadius: H / 2, borderCurve: 'continuous' }, glassShadow(1, light), glassW]}>
               <GlassFill radius={H / 2} solid={0.5} slab dock chrome noRim={noRim} />
               <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, iconFade]}>
                 {shown >= 0 && <DockGlyph id={tabs[shown]} size={28} color={theme.colors.accentText} />}
               </Animated.View>
+              <View style={[styles.row, { zIndex: 5 }]}>
+                {tabs.map((id, i) => (
+                  <Pressable
+                    key={id}
+                    testID={`dock-tab-${id}`}
+                    onPress={() => {
+                      if (dockCollapse.value > 0.5) setDockCollapsed(false);
+                      else pick(i, true);
+                    }}
+                    style={{ width: tw, height: H, touchAction: 'manipulation', cursor: 'pointer' } as any}
+                  />
+                ))}
+              </View>
             </Animated.View>
-          </GestureDetector>
+          ) : (
+            <GestureDetector gesture={gesture}>
+              <Animated.View testID="dock-bar" style={[styles.abs, { left: 0, top: 0, height: H, borderRadius: H / 2, borderCurve: 'continuous' }, glassShadow(1, light), glassW]}>
+                <GlassFill radius={H / 2} solid={0.5} slab dock chrome noRim={noRim} />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, iconFade]}>
+                  {shown >= 0 && <DockGlyph id={tabs[shown]} size={28} color={theme.colors.accentText} />}
+                </Animated.View>
+              </Animated.View>
+            </GestureDetector>
+          )}
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, rowFade]}>
             <Animated.View style={[styles.pill, { width: tw, backgroundColor: light ? 'rgba(0,0,0,0.065)' : 'rgba(255,255,255,0.12)' }, pillStyle]} />
             <View style={styles.row}>

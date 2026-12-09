@@ -452,7 +452,7 @@ export function PlayerTransition({ open, onClose, onClosed, onOpened, onReopen, 
   if (!everRef.current) return null;
 
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 50 }, !ready && !pre && styles.gone, rootVis]} pointerEvents={open ? 'auto' : 'box-none'}>
+    <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 50 }, !ready && !pre && styles.gone, rootVis]} pointerEvents={open ? 'auto' : mounted ? 'box-none' : 'none'}>
       {/* Không tô nền cho khung: nền của khung bị kéo méo theo hai chiều nên ở cuối hiệu ứng thu về thành hình vuông vuông
           (đó là cái ô vuông thấy được trước khi thành hình tròn). Màn player đã có nền riêng bên trong */}
       <Animated.View pointerEvents={open ? 'auto' : 'none'} style={[styles.frame, win]}>
