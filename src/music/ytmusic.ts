@@ -543,12 +543,15 @@ export async function getExploreShelves(): Promise<Shelf[]> {
             const title = it?.name || it?.title;
             if (!id || !title || seen.has(id)) continue;
             seen.add(id);
+            let thumb: string | undefined = it?.thumbnail;
+            const vm = String(thumb || '').match(/\/vi\/([A-Za-z0-9_-]{11})\//);
+            if (vm) thumb = `https://i.ytimg.com/vi/${vm[1]}/hqdefault.jpg`;
             cards.push({
               kind: 'playlist',
               id,
               title,
               subtitle: it?.uploaderName || 'YouTube Music',
-              thumb: it?.thumbnail,
+              thumb,
             });
             if (cards.length >= 12) break;
           }
