@@ -216,14 +216,42 @@ async function whyUnplayable(yt: Innertube, videoId: string): Promise<string> {
 
 // Lấy link phát. Mọi client đều hỏng thì: ghi lý do YouTube đưa ra, tạo PHIÊN MỚI rồi thử lại một lần
 // (phiên cũ có thể đã bị YouTube từ chối — trước đây phải tắt mở app mới hết)
+const RAILWAY_PROXY = 'https://luma-audio-proxy-production.up.railway.app';
+const HOME_PROXY_META = 'https://bn1280716-ai.github.io/luma-music/mobile/proxy.json';
+let cachedHomeUrl: string | null = null;
+let homeCheckedAt = 0;
+
+async function pickWebProxy(): Promise<string> {
+  if (Date.now() - homeCheckedAt < 5 * 60 * 1000) {
+    return cachedHomeUrl || RAILWAY_PROXY;
+  }
+  homeCheckedAt = Date.now();
+  try {
+    const r = await fetch(`${HOME_PROXY_META}?t=${Date.now()}`, { signal: AbortSignal.timeout(2500) });
+    if (r.ok) {
+      const j = await r.json();
+      if (typeof j?.url === 'string' && j.url.startsWith('https://')) {
+        const h = await fetch(`${j.url}/health`, { signal: AbortSignal.timeout(2500) });
+        if (h.ok) {
+          cachedHomeUrl = j.url.replace(/\/+$/, '');
+          return cachedHomeUrl;
+        }
+      }
+    }
+  } catch {}
+  cachedHomeUrl = null;
+  return RAILWAY_PROXY;
+}
+
 export async function getAudio(videoId: string, log?: Log, muxed = false): Promise<AudioInfo> {
   if (IS_WEB) {
     log?.('Đang kết nối luồng âm thanh trực tiếp...');
+    const base = await pickWebProxy();
     return {
-      url: `https://luma-audio-proxy-production.up.railway.app/stream/${encodeURIComponent(videoId)}`,
-      client: 'luma-proxy',
+      url: `${base}/stream/${encodeURIComponent(videoId)}`,
+      client: base === RAILWAY_PROXY ? 'luma-proxy' : 'luma-home-proxy',
       mime: 'audio/mp4',
-      host: 'luma-audio-proxy-production.up.railway.app',
+      host: new URL(base).host,
     };
   }
   try {
