@@ -529,6 +529,34 @@ export async function getHomeShelves(): Promise<Shelf[]> {
 
 // Trang Khám phá: mới phát hành, tâm trạng & thể loại...
 export async function getExploreShelves(): Promise<Shelf[]> {
+  if (IS_WEB) {
+    const queries = ['V-Pop Hits 2026', 'Nhạc Chill Việt Nam', 'US-UK Top Hits'];
+    const cards: Card[] = [];
+    const seen = new Set<string>();
+    await Promise.all(
+      queries.map(async (q) => {
+        try {
+          const data = await pipedJson(`/search?q=${encodeURIComponent(q)}&filter=playlists`);
+          for (const it of data?.items ?? []) {
+            const m = String(it?.url || '').match(/[?&]list=([A-Za-z0-9_-]{10,80})/);
+            const id = m?.[1];
+            const title = it?.name || it?.title;
+            if (!id || !title || seen.has(id)) continue;
+            seen.add(id);
+            cards.push({
+              kind: 'playlist',
+              id,
+              title,
+              subtitle: it?.uploaderName || 'YouTube Music',
+              thumb: it?.thumbnail,
+            });
+            if (cards.length >= 12) break;
+          }
+        } catch {}
+      })
+    );
+    return cards.length ? [{ title: 'Playlist nổi bật', cards }] : [];
+  }
   const yt = await getBrowseSession();
   const ex = await yt.music.getExplore();
   return toShelves(ex.sections as any[]);
@@ -703,6 +731,35 @@ function songsFrom(items: any[] | undefined): Song[] {
 
 // Danh sách bài của một playlist hoặc album trên YouTube Music
 export async function getCollection(kind: 'playlist' | 'album', id: string, maxSongs = 200): Promise<Collection> {
+  if (IS_WEB) {
+    const base = await pickWebProxy();
+    try {
+      const r = await fetch(`${base}/yt-playlist?id=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(12000) });
+      if (r.ok) {
+        const j = await r.json();
+        if (Array.isArray(j?.tracks) && j.tracks.length > 0) {
+          return {
+            title: j.title || 'YouTube Music',
+            subtitle: `${j.tracks.length} bài hát`,
+            thumb: j.cover || j.tracks[0]?.thumb,
+            songs: j.tracks.slice(0, maxSongs),
+          };
+        }
+      }
+    } catch {}
+    // Fallback to Piped if proxy has no tracks
+    const p = await pipedJson(`/playlists/${encodeURIComponent(id)}`);
+    const songs: Song[] = (p?.relatedStreams ?? [])
+      .map(pipedToSong)
+      .filter((s: Song | null): s is Song => !!s)
+      .slice(0, maxSongs);
+    return {
+      title: p?.name || 'Playlist',
+      subtitle: p?.uploader || `${songs.length} bài hát`,
+      thumb: p?.thumbnailUrl || songs[0]?.thumb,
+      songs,
+    };
+  }
   const yt = await getBrowseSession();
   if (kind === 'album') {
     const a: any = await yt.music.getAlbum(id);

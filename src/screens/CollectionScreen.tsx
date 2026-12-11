@@ -111,10 +111,15 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
     setStatus('loading');
     ytmusic()
       .getCollection(page.kind, page.id)
-      .then((c) => {
+      .then(async (c) => {
         if (dead) return;
-        setRows(c.songs.map(toTrack));
-        setInfo({ title: c.title || page.title, subtitle: c.subtitle, thumb: c.thumb ?? page.thumb, owner: c.owner });
+        let songs = c.songs;
+        if (!songs.length && Platform.OS === 'web' && page.title) {
+          songs = await ytmusic().searchSongs(page.title).catch(() => []);
+        }
+        if (dead) return;
+        setRows(songs.map(toTrack));
+        setInfo({ title: c.title || page.title, subtitle: c.subtitle || `${songs.length} bài hát`, thumb: c.thumb ?? page.thumb, owner: c.owner });
         setStatus('done');
       })
       .catch((e) => {
